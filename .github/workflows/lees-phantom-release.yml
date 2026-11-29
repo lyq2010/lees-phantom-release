@@ -108,9 +108,12 @@ jobs:
         env:
           PHANTOM_RUN_ENGINE_LIVE_TESTS: '1'
           PHANTOM_RUN_MIHOMO_LIVE_TESTS: '1'
+          PHANTOM_TEST_CERT_DIR: ${{ runner.temp }}/phantom-mitm-cert
         run: |
           set -euo pipefail
           cargo test --manifest-path private-source/Engine/Cargo.toml --workspace --locked
+          /usr/bin/security verify-cert -c "$PHANTOM_TEST_CERT_DIR/leaf.der" \
+            -r "$PHANTOM_TEST_CERT_DIR/root.pem" -p ssl -s api.mitm.local
           (cd private-source && swift test)
 
       - name: 校验双内核与 GeoIP 数据库
