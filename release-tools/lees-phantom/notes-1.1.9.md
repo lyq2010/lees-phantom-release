@@ -1,0 +1,1 @@
+- 🛠 自建内核的 `PROCESS-NAME` 支持按应用名匹配包内子进程，例如 `ChatGPT` 可匹配其 `codex` 子进程。
