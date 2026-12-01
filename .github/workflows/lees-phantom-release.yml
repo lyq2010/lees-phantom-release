@@ -17,7 +17,7 @@ on:
         default: false
         type: boolean
       run_tests:
-        description: 构建前运行 Rust、Swift 与双内核集成测试
+        description: 构建前运行 Rust、Swift 与 Phantom Engine 集成测试
         required: false
         default: true
         type: boolean
@@ -103,11 +103,10 @@ jobs:
           "$ENGINE_BIN" -v
           echo "PHANTOM_ENGINE_BIN=$ENGINE_BIN" >> "$GITHUB_ENV"
 
-      - name: 运行 Rust、Swift 与真实双内核集成测试
+      - name: 运行 Rust、Swift 与真实 Phantom Engine 集成测试
         if: ${{ inputs.run_tests }}
         env:
           PHANTOM_RUN_ENGINE_LIVE_TESTS: '1'
-          PHANTOM_RUN_MIHOMO_LIVE_TESTS: '1'
           PHANTOM_TEST_CERT_DIR: ${{ runner.temp }}/phantom-mitm-cert
         run: |
           set -euo pipefail
@@ -116,12 +115,10 @@ jobs:
             -r "$PHANTOM_TEST_CERT_DIR/root.pem" -p ssl -s api.mitm.local
           (cd private-source && swift test)
 
-      - name: 校验双内核与 GeoIP 数据库
+      - name: 校验 Phantom Engine 与 GeoIP 数据库
         run: |
           set -euo pipefail
           test -x "$PHANTOM_ENGINE_BIN"
-          test -x private-source/Resources/bin/mihomo
-          private-source/Resources/bin/mihomo -v
           test -f private-source/Resources/geo/geoip.metadb
           test -f private-source/Resources/geo/GeoLite2-ASN.mmdb
           "$PHANTOM_ENGINE_BIN" --check-geoip private-source/Resources/geo/geoip.metadb
