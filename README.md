@@ -27,7 +27,7 @@
 - **配置与模块覆写** — Phantom Engine 原生加载 YAML 与 Surge `.conf`，支持局部编辑、语法校验、覆写模块及自定义规则。添加配置后可手动切换。
 - **解密与重写** — 支持 URL/Header 重写、MITM 主机名与 CA 生成、导入、导出及信任管理。
 
-当前版本 **1.2.3** 面向 Apple Silicon（macOS 14.0+）提供开箱即用的 `.dmg` 安装包（已内嵌 `phantom-engine`、网络辅助程序、国别库与 ASN 库）。Intel Mac 与 Windows 不在当前发行范围。
+当前版本 **1.2.4** 面向 Apple Silicon（macOS 14.0+）提供开箱即用的 `.dmg` 安装包（已内嵌 `phantom-engine`、网络辅助程序、国别库与 ASN 库）。Intel Mac 与 Windows 不在当前发行范围。
 
 ## 常用能力
 
@@ -47,7 +47,7 @@
 
 | 平台 | 适用设备 | 安装文件 | 更新记录 |
 | --- | --- | --- | --- |
-| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.3-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
+| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.4-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
 
 ### Mac 安装与自动更新
 
