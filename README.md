@@ -27,7 +27,7 @@
 - **配置与模块覆写** — Phantom Engine 原生加载 YAML 与 Surge `.conf`，支持局部编辑、语法校验、覆写模块及自定义规则。添加配置后可手动切换。
 - **解密与重写** — 支持 URL/Header 重写、MITM 主机名与 CA 生成、导入、导出及信任管理。
 
-当前版本 **1.2.4** 面向 Apple Silicon（macOS 14.0+）提供开箱即用的 `.dmg` 安装包（已内嵌 `phantom-engine`、网络辅助程序、国别库与 ASN 库）。Intel Mac 与 Windows 不在当前发行范围。
+当前版本 **1.2.5** 面向 Apple Silicon（macOS 14.0+）提供开箱即用的 `.dmg` 安装包（已内嵌 `phantom-engine`、网络辅助程序、国别库与 ASN 库）。Intel Mac 与 Windows 不在当前发行范围。
 
 ## 常用能力
 
@@ -40,14 +40,14 @@
 | HTTP 处理 | Phantom Engine 下的解密、URL/Header 重写及证书管理 |
 | 仪表盘与诊断 | 连接详情快捷规则、物理网关延迟、脱敏诊断包复制与导出 |
 | 流量历史 | 自动保存统计，重启后恢复；强制终止可能损失最近约 30 秒数据 |
-| 低内存设计 | 关闭窗口自动释放视图树，按需采样与干净退出回收 |
+| 后台运行 | 关闭主窗口即转入后台，代理继续运行，可从菜单栏重新打开主窗口 |
 | 数据库更新 | 「更多」中手动更新国别库和 ASN 库，支持自定义下载地址与每周自动更新 |
 
 ## 选择你的版本
 
 | 平台 | 适用设备 | 安装文件 | 更新记录 |
 | --- | --- | --- | --- |
-| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.4-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
+| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.5-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
 
 ### Mac 安装与自动更新
 
