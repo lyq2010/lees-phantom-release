@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { assets } from './verify.mjs';
 
@@ -45,6 +46,15 @@ async function findRelease(tag) {
   }
 }
 
+export async function waitForCreatedRelease(lookup, pause = wait) {
+  for (const delay of [0, 250, 500, 1_000, 2_000, 4_000]) {
+    if (delay) await pause(delay);
+    const release = await lookup();
+    if (release) return release;
+  }
+  throw new Error('GitHub did not make the new draft visible; retry with the same verified assets');
+}
+
 function runReleaseCommand(args) {
   const result = spawnSync('gh', ['release', ...args, '--repo', repository], { stdio: 'inherit' });
   if (result.status !== 0) throw new Error('GitHub release operation failed; retry with the same verified assets');
@@ -64,7 +74,7 @@ async function publish(root) {
     const notesPath = join(root, 'release-notes.txt');
     writeFileSync(notesPath, notes + '\n');
     runReleaseCommand(['create', releaseId, '--draft', '--title', title, '--notes-file', notesPath]);
-    release = await findRelease(releaseId);
+    release = await waitForCreatedRelease(() => findRelease(releaseId));
   }
   if (release?.tag_name !== releaseId || release.prerelease || release.name !== title || (release.body ?? '').trim() !== notes.trim()) {
     throw new Error('Existing GitHub release identity or notes differ');
