@@ -1,5 +1,6 @@
 .DS_Store
 public-assets/
+release-tools/lees-phantom/node_modules/
 *.dmg
 release-notes.md
 __pycache__/

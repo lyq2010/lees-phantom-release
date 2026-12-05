@@ -27,7 +27,7 @@
 - **配置与模块覆写** — Phantom Engine 原生加载 YAML 与 Surge `.conf`，支持局部编辑、语法校验、覆写模块及自定义规则。添加配置后可手动切换。
 - **解密与重写** — 支持 URL/Header 重写、MITM 主机名与 CA 生成、导入、导出及信任管理。
 
-当前版本 **1.2.5** 面向 Apple Silicon（macOS 14.0+）提供开箱即用的 `.dmg` 安装包（已内嵌 `phantom-engine`、网络辅助程序、国别库与 ASN 库）。Intel Mac 与 Windows 不在当前发行范围。
+当前版本 **1.2.6** 面向 Apple Silicon（macOS 14.0+）提供 `.dmg` 安装包，内含 `phantom-engine`、网络辅助程序、国别库和 ASN 库。使用系统代理、增强模式或 PF 重定向前，需要[首次安装网络辅助程序](#首次安装网络辅助程序)。
 
 ## 常用能力
 
@@ -47,7 +47,7 @@
 
 | 平台 | 适用设备 | 安装文件 | 更新记录 |
 | --- | --- | --- | --- |
-| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.5-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
+| Mac | Apple Silicon，macOS 14.0+ | `lees-phantom-1.2.6-macos-aarch64.dmg` | [发行版](https://github.com/lyq2010/lees-phantom-release/releases) |
 
 ### Mac 安装与自动更新
 
@@ -57,9 +57,34 @@
    ```
 2. 打开 `.dmg`，将 **Phantom** 拖入「应用程序」。首次从正式安装位置启动后，可精确确认来源的本次 DMG 会自动推出并移至废纸篓。
 3. 首次打开若被系统拦截，请在「系统设置 → 隐私与安全性」中点击「仍要打开」。
-4. 后续新版本会在主窗口左下角提示；确认更新后将优先从主源（COS）并在必要时自动切至备源（R2）下载 `.app.tar.gz`，经 Ed25519 发行清单验签、Minisign 包验签与 SHA-256 校验后自动替换重启，并在新版健康启动后自动清理更新缓存与旧版备份。
+4. 后续新版本会在主窗口左下角提示。当前用户拥有且可写的安装会从主源（COS）或备源（R2）下载更新包，经 Ed25519、Minisign 与 SHA-256 校验后自动替换重启。新版健康启动后会清理更新缓存和旧版备份。需要管理员权限的安装请使用官方 DMG，在 Finder 中替换 Phantom。
 
-> Mac 版采用 ad-hoc 签名，不使用 Developer ID 或 Apple 公证。`.app.tar.gz` 仅用于应用内自动更新，首次安装请选择 DMG。
+Mac 版采用 ad-hoc 签名并启用 Hardened Runtime。应用通过 DMG 安装，首次网络辅助程序安装需要同版本的 `.app.tar.gz` 与对应的 `.minisig`。
+
+### 首次安装网络辅助程序
+
+1. 关闭目标账号的系统代理和增强模式，再退出 Phantom。在目标账号终端执行 `id -u`，记下数字 UID。
+2. 管理员从同一 [GitHub Release](https://github.com/lyq2010/lees-phantom-release/releases) 下载与已安装应用同版本的归档和签名，在自己控制的目录操作。先用 Minisign 和确认可信的发布公钥验证归档。
+3. 在该目录运行下列命令。先将 `target_uid` 改成上一步记下的数字。
+
+   ```sh
+   (
+     set -e
+     target_uid=501
+     archive="$PWD/lees-phantom-1.2.6-macos-aarch64.app.tar.gz"
+     public_key='RWRMbB+dEjehHTfOZLZ/2azX9ME7yHX1qNW2hmiNuB5p5G0saABXnk/1'
+     work=$(mktemp -d)
+     cp "$archive" "$work/Phantom.app.tar.gz"
+     cp "$archive.minisig" "$work/Phantom.app.tar.gz.minisig"
+     archive="$work/Phantom.app.tar.gz"
+     minisign -V -P "$public_key" -m "$archive" -x "$archive.minisig"
+     trusted_sha=$(shasum -a 256 < "$archive")
+     tar -xOzf "$archive" Phantom.app/Contents/Resources/install-network-helpers.sh > "$work/install-network-helpers.sh"
+     sudo /bin/bash "$work/install-network-helpers.sh" "$target_uid" "$archive" "${trusted_sha%% *}"
+   )
+   ```
+
+4. 重新打开 Phantom，在「概览」检查状态。完成首次安装后，应用内更新会用发布签名独立核验新的辅助程序。
 
 ## 隐私与发版透明
 

@@ -13,9 +13,10 @@ const row = JSON.parse(readFileSync(join(root, 'darwin-aarch64.json'), 'utf8'));
 if (row.version !== version || row.sourceRevision !== revision || row.target !== 'darwin-aarch64') {
   throw new Error('Platform/source mismatch');
 }
-const { bundleId, minOs, binarySha256, signerCertificateSha256, artifact } = row;
+const { bundleId, minOs, binarySha256, signerCertificateSha256, artifact, networkHelpers } = row;
+if (!networkHelpers) throw new Error('Missing network helper identities');
 const platforms = {
-  'darwin-aarch64': { bundleId, minOs, binarySha256, signerCertificateSha256, artifact },
+  'darwin-aarch64': { bundleId, minOs, binarySha256, signerCertificateSha256, artifact, networkHelpers },
 };
 
 const notesUrl = new URL(`./notes-${version}.md`, import.meta.url);

@@ -1,6 +1,6 @@
 // Signs final macOS public artifacts with Minisign and emits darwin-aarch64.json.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -20,6 +20,26 @@ if (JSON.stringify([...names].sort()) !== JSON.stringify(expectedNames)) {
 }
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+function cdHash(path) {
+  const result = spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', path], { encoding: 'utf8' });
+  const matches = [...(result.stderr ?? '').matchAll(/^CDHash=([a-f0-9]{40})$/gm)];
+  if (result.status !== 0 || matches.length !== 1 || !/flags=0x[0-9a-f]+\([^)]*runtime/.test(result.stderr)) {
+    throw new Error(`Could not determine Hardened Runtime identity for ${path}`);
+  }
+  return matches[0][1];
+}
+
+const contents = dirname(dirname(binary));
+const bundledBin = join(contents, 'Resources', 'bin');
+const protocol = spawnSync('/usr/bin/plutil', ['-extract', 'PhantomNetworkHelperProtocol', 'raw', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' });
+if (protocol.status !== 0 || protocol.stdout.trim() !== '2') throw new Error('Unsupported network helper protocol');
+const networkHelpers = {
+  protocolVersion: Number(protocol.stdout.trim()),
+  appCDHash: cdHash(dirname(contents)),
+  engineCDHash: cdHash(join(bundledBin, 'phantom-engine')),
+  proxySHA256: sha(readFileSync(join(bundledBin, 'phantom-proxy-helper'))),
+  tunSHA256: sha(readFileSync(join(bundledBin, 'phantom-native-tun-helper'))),
+};
 const keyDir = mkdtempSync(join(tmpdir(), 'lees-phantom-signing-'));
 try {
   const key = join(keyDir, 'updater.key');
@@ -68,6 +88,7 @@ try {
     minOs: '14.0',
     binarySha256: sha(readFileSync(binary)),
     signerCertificateSha256: null,
+    networkHelpers,
     artifact: {
       path: `lees-phantom/releases/${version}/${artifact.name}`,
       size: artifact.size,

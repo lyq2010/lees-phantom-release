@@ -51,9 +51,17 @@ export function assets(root) {
     throw new Error('Unexpected macOS artifact set');
   }
 
-  for (const field of ['bundleId', 'minOs', 'binarySha256', 'signerCertificateSha256', 'artifact']) {
+  for (const field of ['bundleId', 'minOs', 'binarySha256', 'signerCertificateSha256', 'artifact', 'networkHelpers']) {
     if (JSON.stringify(row[field]) !== JSON.stringify(platform[field])) {
       throw new Error('Signed platform metadata differs');
+    }
+  }
+  if (platform.networkHelpers !== undefined) {
+    const { protocolVersion, appCDHash, engineCDHash, proxySHA256, tunSHA256 } = platform.networkHelpers;
+    if (!Number.isSafeInteger(protocolVersion) || protocolVersion <= 0 ||
+        ![appCDHash, engineCDHash].every((hash) => typeof hash === 'string' && /^[a-f0-9]{40}$/.test(hash)) ||
+        ![proxySHA256, tunSHA256].every((hash) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))) {
+      throw new Error('Invalid signed network helper metadata');
     }
   }
   if (

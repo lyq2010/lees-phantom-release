@@ -21,6 +21,10 @@ on:
         required: false
         default: true
         type: boolean
+      resume_run_id:
+        description: 恢复发布时填写保有已验签制品的原工作流 run ID
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -46,15 +50,26 @@ jobs:
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
           VERSION: ${{ inputs.version }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "source_sha 必须为 40 位小写十六进制提交 SHA" >&2; exit 1; }
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "version 必须为 X.Y.Z 格式" >&2; exit 1; }
+          if [[ -n "$RESUME_RUN_ID" ]]; then
+            [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]{0,18}$ && "$RESUME_RUN_ID" != "$GITHUB_RUN_ID" ]] || { echo "必须指定另一条有效的工作流 run ID" >&2; exit 1; }
+          fi
           test -f "release-tools/lees-phantom/notes-${VERSION}.md" || { echo "缺少 release-tools/lees-phantom/notes-${VERSION}.md" >&2; exit 1; }
           echo "revision=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: 验证发版恢复逻辑
+        run: |
+          set -euo pipefail
+          node --test release-tools/lees-phantom/publish.test.mjs
+          python3 -B -m unittest discover -s release-tools/lees-phantom -p test_mirror.py
+
   build-macos:
+    if: ${{ inputs.resume_run_id == '' }}
     needs: validate
     runs-on: macos-26
     timeout-minutes: 60
@@ -133,6 +148,10 @@ jobs:
           set -euo pipefail
           mkdir -p public-assets
           bash private-source/packaging/macos/package.sh "$(pwd)/public-assets"
+          archive="$(pwd)/public-assets/lees-phantom-${APP_VERSION}-macos-aarch64.app.tar.gz"
+          digest=$(shasum -a 256 < "$archive")
+          bash private-source/packaging/macos/install-network-helpers.sh \
+            --verify-only "$(id -u)" "$archive" "${digest%% *}"
 
       - name: 签名最终发行资产
         env:
@@ -164,18 +183,31 @@ jobs:
           retention-days: 7
 
   verify-artifacts:
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && inputs.resume_run_id != '')) }}
     needs: [validate, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.resume_run_id == '' }}
         with:
           name: lees-phantom-macos
           path: public-assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.resume_run_id != '' }}
+        with:
+          name: lees-phantom-verified
+          path: public-assets
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -184,7 +216,8 @@ jobs:
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
 
-      - name: 签发 Ed25519 发行清单并本地全量验签
+      - name: 签发 Ed25519 发行清单
+        if: ${{ inputs.resume_run_id == '' }}
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SOURCE_SHA: ${{ needs.validate.outputs.revision }}
@@ -192,7 +225,16 @@ jobs:
         run: |
           set -euo pipefail
           node release-tools/lees-phantom/manifest.mjs public-assets "$VERSION" "$SOURCE_SHA"
+
+      - name: 全量验签并核对版本和源码提交
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SOURCE_SHA: ${{ needs.validate.outputs.revision }}
+        run: |
+          set -euo pipefail
           node release-tools/lees-phantom/verify.mjs public-assets > public-assets/verification.json
+          jq -e --arg version "$VERSION" --arg revision "$SOURCE_SHA" \
+            '.payload.version == $version and .payload.sourceRevision == $revision' public-assets/verification.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -207,18 +249,13 @@ jobs:
             public-assets/SHA256SUMS
             public-assets/verification.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   mirror-cos:
     if: ${{ !cancelled() && inputs.publish && needs.verify-artifacts.result == 'success' }}
     needs: verify-artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
-      TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
-      TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
-      TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -233,8 +270,14 @@ jobs:
           package-manager-cache: false
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
-      - run: python3 -m pip install cos-python-sdk-v5==1.9.45
-      - run: python3 release-tools/lees-phantom/mirror.py stage cos public-assets
+      - run: bash release-tools/lees-phantom/install-cos-dependencies.sh "$RUNNER_TEMP/phantom-cos"
+      - run: >-
+          "$RUNNER_TEMP/phantom-cos/bin/python" release-tools/lees-phantom/mirror.py stage cos public-assets
+        env:
+          TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
+          TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
+          TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
+          TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lees-phantom-ready-cos
@@ -246,10 +289,6 @@ jobs:
     needs: verify-artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,7 +303,12 @@ jobs:
           package-manager-cache: false
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
+      - run: npm ci --prefix release-tools/lees-phantom --ignore-scripts --no-audit --no-fund
       - run: python3 release-tools/lees-phantom/mirror.py stage r2 public-assets
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lees-phantom-ready-r2
@@ -276,17 +320,6 @@ jobs:
     needs: [mirror-cos, mirror-r2]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
-      TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
-      TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
-      TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -306,27 +339,52 @@ jobs:
           package-manager-cache: false
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
-      - run: python3 -m pip install cos-python-sdk-v5==1.9.45
+      - run: bash release-tools/lees-phantom/install-cos-dependencies.sh "$RUNNER_TEMP/phantom-cos"
+      - run: npm ci --prefix release-tools/lees-phantom --ignore-scripts --no-audit --no-fund
       - name: 从 GitHub 取得并验签旧版清单（不读取存储桶正文）
         run: python3 release-tools/lees-phantom/previous.py public-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: 仅以 COS HEAD 与 R2 列表元数据复核并晋升双源 latest.json
-        run: python3 release-tools/lees-phantom/mirror.py promote both public-assets
-      - name: 发布公开 GitHub Release
-        run: node release-tools/lees-phantom/publish.mjs public-assets
+        run: >-
+          "$RUNNER_TEMP/phantom-cos/bin/python" release-tools/lees-phantom/mirror.py promote both public-assets
+        env:
+          TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
+          TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
+          TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
+          TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
 
-  cleanup-cos:
-    if: ${{ !cancelled() && inputs.publish && needs.promote.result == 'success' }}
+  publish-release:
     needs: promote
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lees-phantom-verified
+          path: public-assets
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y minisign
+      - name: 发布公开 GitHub Release
+        run: node release-tools/lees-phantom/publish.mjs public-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  cleanup-cos:
+    needs: publish-release
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
-      TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
-      TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
-      TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -341,8 +399,17 @@ jobs:
           package-manager-cache: false
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
-      - run: python3 -m pip install cos-python-sdk-v5==1.9.45
-      - run: python3 release-tools/lees-phantom/prune.py cos public-assets
+      - run: bash release-tools/lees-phantom/install-cos-dependencies.sh "$RUNNER_TEMP/phantom-cos"
+      - run: >-
+          "$RUNNER_TEMP/phantom-cos/bin/python" release-tools/lees-phantom/prune.py cos public-assets
+        env:
+          TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
+          TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
+          TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
+          TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lees-phantom-cleanup-cos
@@ -350,18 +417,9 @@ jobs:
           retention-days: 7
 
   cleanup-r2:
-    if: ${{ !cancelled() && inputs.publish && needs.promote.result == 'success' }}
-    needs: promote
+    needs: publish-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
-      TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
-      TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
-      TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -376,8 +434,17 @@ jobs:
           package-manager-cache: false
 
       - run: sudo apt-get update -qq && sudo apt-get install -y minisign
-      - run: python3 -m pip install cos-python-sdk-v5==1.9.45
-      - run: python3 release-tools/lees-phantom/prune.py r2 public-assets
+      - run: bash release-tools/lees-phantom/install-cos-dependencies.sh "$RUNNER_TEMP/phantom-cos"
+      - run: >-
+          "$RUNNER_TEMP/phantom-cos/bin/python" release-tools/lees-phantom/prune.py r2 public-assets
+        env:
+          TENCENT_COS_BUCKET: ${{ secrets.TENCENT_COS_BUCKET }}
+          TENCENT_COS_REGION: ${{ secrets.TENCENT_COS_REGION }}
+          TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
+          TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lees-phantom-cleanup-r2

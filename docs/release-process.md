@@ -14,21 +14,23 @@
 在源码仓运行：
 
 ```bash
-source /Volumes/DISK/Applications/rust/env.sh
-cargo test --manifest-path Engine/Cargo.toml --workspace --locked
-cargo build --manifest-path Engine/Cargo.toml --locked --release -p phantom-engine
-export PHANTOM_ENGINE_BIN="${CARGO_TARGET_DIR:-$PWD/Engine/target}/release/phantom-engine"
-DEVELOPER_DIR=/Volumes/DISK/Applications/Xcode.app/Contents/Developer \
-PHANTOM_RUN_ENGINE_LIVE_TESTS=1 \
-swift test --scratch-path /private/tmp/phantom-release-check
+toolchains project bash -eu -c '
+  cargo test --manifest-path Engine/Cargo.toml --workspace --locked
+  cargo build --manifest-path Engine/Cargo.toml --locked --release -p phantom-engine
+  export PHANTOM_ENGINE_BIN="$CARGO_TARGET_DIR/release/phantom-engine"
+  PHANTOM_RUN_ENGINE_LIVE_TESTS=1 swift test
+'
 
 git diff --check
-bash -n scripts/bundle-app.sh packaging/macos/package.sh packaging/macos/verify-dmg.sh
+bash -ec 'for script in scripts/bundle-app.sh packaging/macos/{package,verify-dmg,install-network-helpers}.sh; do
+  bash -n "$script"
+done'
+toolchains project bash Tests/HelperTrust/test-peer-identity.sh
 ```
 
 真实内核集成测试使用本机临时端口和合成数据，不接管系统代理、默认路由或 DNS。需要指定配置编译测试时，只使用独立合成 fixtures，通过 `PHANTOM_PROFILE_TEST_SOURCE` 和 `PHANTOM_PROFILE_TEST_OUTPUT` 指定临时输入/输出；不使用私人订阅充当公开测试数据。TUN 全局接管、睡眠和换网未实测时必须如实保留验证边界。
 
-检查 Workflow YAML、所有 `run` 块及打包脚本语法。macOS 包应包含 `phantom-engine`、`phantom-proxy-helper`、`phantom-native-tun-helper`、辅助程序版本文件和 GeoIP 数据，严格验证嵌套代码签名；DMG 由源码仓 `packaging/macos/package.sh` 生成并只读挂载验包。`.app.tar.gz` 从同一份已验包的 `Phantom.app` 生成。
+检查 Workflow YAML、所有 `run` 块及打包脚本语法。macOS 包应包含 `phantom-engine`、`phantom-proxy-helper`、`phantom-native-tun-helper`、首次管理员安装脚本和 GeoIP 数据，严格验证嵌套代码签名。DMG 由源码仓 `packaging/macos/package.sh` 生成并只读挂载验包。`.app.tar.gz` 从同一份已验包的 `Phantom.app` 生成，并经管理员安装脚本预检。签名清单应包含应用与内核的 CDHash 和两个 Helper 的 SHA-256。
 
 ## 3. 提交并推送双仓
 
@@ -51,7 +53,7 @@ gh workflow run lees-phantom-release.yml \
 
 Workflow 按顺序执行：固定源码检出 → Rust/Swift、真实 Phantom Engine 集成测试 → 内置资源校验 → Apple Silicon 应用与 APFS DMG 构建 → Minisign资产签名 → Ed25519发行清单签名与本地全量验签 → COS/R2暂存及元数据核对 → 双源latest晋升 → GitHub Release发布 → 旧镜像资产清理。
 
-签名私钥及存储凭据只通过 GitHub Secrets 注入；不打印、不下载到开发机、不写入文档。保留现有权限隔离、白名单上传和双镜像发布顺序。
+签名私钥及存储凭据只通过 GitHub Secrets 注入具体步骤。COS SDK 与 Wrangler 依照锁文件安装，安装步骤不接收发布凭证。GitHub Release 写权限只给发布任务，镜像任务使用各自需要的存储凭证。
 
 ## 5. 验证发布，禁止消耗 COS 包下行
 
@@ -65,7 +67,9 @@ Workflow 按顺序执行：固定源码检出 → Rust/Swift、真实 Phantom En
 
 ## 6. 失败与清理
 
-失败时先看具体任务，修正后重新提交；只重试符合状态的失败任务，不盲目重复触发完整发布。若资产已发布或latest已晋升，不覆盖同版本，按签名清单与现有恢复流程处理。对用户如实说明部分成功、剩余失败及验证范围。
+若上传、晋升或 GitHub 发布中断，优先重跑原工作流的失败任务。需要新开工作流时，使用相同的 `version` 和 `source_sha`，并传入 `resume_run_id` 指向原工作流。恢复流程下载原来的 `lees-phantom-verified` 制品，重新验签并核对版本和源码提交，再继续上传和发布。
+
+已验签制品保留 30 天。未完整发布的版本应保留原工作流制品。GitHub 发布会核对同名资产的大小与 SHA-256，可继续上传草稿中缺少的资产，遇到内容冲突则停止。原制品无法取得时，使用新的补丁版本完成发布。
 
 发布验证完成后，按用户授权清理：项目 `dist/`、专用Swift/Rust构建缓存、合成配置、测试输出、截图、临时脚本、REA分析及验收产物；清理方式以本次用户授权为准：默认移至macOS废纸篓；明确要求直接删除时永久删除，不再移入废纸篓。先逐项核对路径与归属，不能仅凭宽泛名称匹配删除。不得清理用户配置/订阅、应用运行所需的辅助程序、正式源码/测试、发版流程文档、图标和GeoIP资源，或GitHub Release正式资产。只移除确认属于本项目或当前会话的文件，不泛删共享工具链缓存与其他项目文件。
 

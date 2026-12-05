@@ -28,18 +28,17 @@ def upload(source, key, file, base, mutable=False):
                 CacheControl=cache,
             )
     else:
-        process_env = os.environ.copy()
-        process_env["CLOUDFLARE_API_TOKEN"] = env("CF_API_TOKEN")
-        process_env["CLOUDFLARE_ACCOUNT_ID"] = r2_account()
+        process_env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "CI") if name in os.environ}
+        process_env.update(
+            CLOUDFLARE_API_TOKEN=env("CF_API_TOKEN"),
+            CLOUDFLARE_ACCOUNT_ID=r2_account(),
+            WRANGLER_SEND_METRICS="false",
+        )
+        wrangler = Path(__file__).resolve().parent / "node_modules/wrangler/bin/wrangler.js"
         subprocess.run(
             [
-                "npm",
-                "exec",
-                "--yes",
-                "--package",
-                "wrangler@4.166.0",
-                "--",
-                "wrangler",
+                "node",
+                str(wrangler),
                 "r2",
                 "object",
                 "put",
