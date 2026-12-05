@@ -30,7 +30,7 @@ toolchains project bash Tests/HelperTrust/test-peer-identity.sh
 
 真实内核集成测试使用本机临时端口和合成数据，不接管系统代理、默认路由或 DNS。需要指定配置编译测试时，只使用独立合成 fixtures，通过 `PHANTOM_PROFILE_TEST_SOURCE` 和 `PHANTOM_PROFILE_TEST_OUTPUT` 指定临时输入/输出；不使用私人订阅充当公开测试数据。TUN 全局接管、睡眠和换网未实测时必须如实保留验证边界。
 
-检查 Workflow YAML、所有 `run` 块及打包脚本语法。macOS 包应包含 `phantom-engine`、`phantom-proxy-helper`、`phantom-native-tun-helper`、首次管理员安装脚本和 GeoIP 数据，严格验证嵌套代码签名。DMG 由源码仓 `packaging/macos/package.sh` 生成并只读挂载验包。`.app.tar.gz` 从同一份已验包的 `Phantom.app` 生成，并经管理员安装脚本预检。签名清单应包含应用与内核的 CDHash 和两个 Helper 的 SHA-256。
+检查 Workflow YAML、所有 `run` 块及打包脚本语法。macOS 包应包含 `phantom-engine`、`phantom-proxy-helper`、`phantom-native-tun-helper` 和 GeoIP 数据，严格验证嵌套代码签名。DMG 由源码仓 `packaging/macos/package.sh` 生成并只读挂载验包。`.app.tar.gz` 从同一份已验包的 `Phantom.app` 生成，通过 `install-network-helpers.sh --verify-only` 核对应用内嵌的安装元数据。签名清单应包含应用与内核的 CDHash 和两个 Helper 的 SHA-256。
 
 ## 3. 提交并推送双仓
 
